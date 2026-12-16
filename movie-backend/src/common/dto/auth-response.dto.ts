@@ -11,9 +11,9 @@ export class SignInResponseDto {
     username: string;
     email: string;
   };
-  // Only present when the request carries `X-Client-Platform: mobile` — web
-  // relies on the httpOnly refresh_token cookie instead, since exposing this
-  // to JS would defeat the point of it being httpOnly.
+  // Only present when the request carries `X-Client-Platform: mobile` (or
+  // `extension`)- web relies on the httpOnly refresh_token cookie instead,
+  // since exposing this to JS would defeat the point of it being httpOnly.
   refresh_token?: string;
 }
 

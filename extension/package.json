@@ -1,0 +1,16 @@
+{
+  "name": "lumen-extension",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build --mode pages && vite build --mode background && vite build --mode content",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "typescript": "~5.9.3",
+    "vite": "^8.0.0",
+    "@types/node": "^22.0.0"
+  }
+}

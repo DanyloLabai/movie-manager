@@ -3,6 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseFloatPipe,
   ParseIntPipe,
@@ -29,6 +31,10 @@ import { SmartSearchQueryDto } from './dto/smart-search-query.dto';
 import { MovieFilterQueryDto } from './dto/movie-filter-query.dto';
 import { BecauseYouWatchedResponseDto } from './dto/because-you-watched-response.dto';
 import { VectorService } from '../vector/vector.service';
+import {
+  ResolveMovieDto,
+  ResolveMovieResponseDto,
+} from './dto/resolve-movie.dto';
 
 interface RequestWithUser extends Request {
   user: {
@@ -187,6 +193,29 @@ export class MoviesController {
     @Query() dto: SmartSearchQueryDto,
   ): Promise<MovieResultDto[]> {
     return this.moviesService.smartSearchMovies(dto, req.user.userId);
+  }
+
+  @Post('resolve')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Resolve a raw page title to a movie',
+    description:
+      'Cleans a raw page title (e.g. "Дюна (2021) дивитись онлайн — Site") and returns the best TMDB movie match plus up to 3 alternatives. Used by the browser extension (requires authentication)',
+  })
+  @ApiResponse({ status: 200, type: ResolveMovieResponseDto })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  async resolveMovie(
+    @Req() req: RequestWithUser,
+    @Body() dto: ResolveMovieDto,
+  ): Promise<ResolveMovieResponseDto> {
+    return this.moviesService.resolveMovie(
+      req.user.userId,
+      dto.rawTitle,
+      dto.year,
+      dto.pageUrl,
+    );
   }
 
   @Post('watchlist')

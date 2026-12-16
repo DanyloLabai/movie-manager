@@ -13,6 +13,13 @@ async function bootstrap() {
 
   const port = process.env.PORT || 3000;
   const frontendUrl = process.env.FRONTEND_URL;
+  const chromeExtensionId = process.env.CHROME_EXTENSION_ID;
+  // The extension calls the API from its background service worker, whose
+  // origin is chrome-extension://<id>.
+  const allowedOrigins = [
+    frontendUrl,
+    chromeExtensionId ? `chrome-extension://${chromeExtensionId}` : undefined,
+  ].filter((origin): origin is string => !!origin);
 
   app.use(helmet());
 
@@ -21,7 +28,8 @@ async function bootstrap() {
   app.use(cookieParser());
 
   app.enableCors({
-    origin: frontendUrl,
+    // Nothing configured keeps the previous behavior (origin: undefined).
+    origin: allowedOrigins.length > 0 ? allowedOrigins : undefined,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
     credentials: true,
   });

@@ -11,7 +11,8 @@ export type AiRequestType =
   | 'embedding'
   | 'recommendations'
   | 'watch_together'
-  | 'photo_identify';
+  | 'photo_identify'
+  | 'title_resolve';
 
 @Entity('ai_usage_log')
 export class AiUsageLog {

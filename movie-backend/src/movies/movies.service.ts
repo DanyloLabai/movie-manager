@@ -49,6 +49,8 @@ import { SearchHistoryService } from 'src/search-history/search-history.service'
 import { AchievementsService } from 'src/achievements/achievements.service';
 import { getErrorMessage } from '../common/utils/error.utils';
 import { AiUsageLogService } from 'src/ai-chat/ai-usage-log.service';
+import { ResolveMovieResponseDto } from './dto/resolve-movie.dto';
+import { cleanRawTitle, normalizeForMatch } from './utils/raw-title.util';
 
 interface RecommendationsCacheEntry {
   movies: MovieResultDto[];
@@ -56,6 +58,8 @@ interface RecommendationsCacheEntry {
 }
 
 const FAVORITES_LIMIT = 10;
+const RESOLVE_ALTERNATIVES_LIMIT = 3;
+const RESOLVE_LLM_TIMEOUT_MS = 8000;
 
 @Injectable()
 export class MoviesService {
@@ -272,6 +276,167 @@ export class MoviesService {
       const errorMsg = error instanceof Error ? error.message : String(error);
       this.logger.error(`Search error: ${errorMsg}`);
       return [];
+    }
+  }
+
+  /**
+   * Turns a raw page title (from the browser extension) into the best TMDB
+   * movie match plus a few alternatives. Movies only- TV is out of scope for
+   * the extension MVP. If the cleaned title finds nothing, one cheap LLM call
+   * normalizes it and the search is retried once.
+   */
+  async resolveMovie(
+    userId: number,
+    rawTitle: string,
+    year?: number,
+    pageUrl?: string,
+  ): Promise<ResolveMovieResponseDto> {
+    const hostname = this.hostnameOf(pageUrl);
+    const cleaned = cleanRawTitle(rawTitle, hostname);
+    const targetYear = year ?? cleaned.year;
+    const empty: ResolveMovieResponseDto = {
+      query: cleaned.title,
+      best: null,
+      alternatives: [],
+    };
+    if (!cleaned.title) return empty;
+
+    const cacheKey = `resolve_v1:${normalizeForMatch(rawTitle)}:${targetYear ?? 'any'}:${hostname ?? ''}`;
+    const cached =
+      await this.cacheManager.get<ResolveMovieResponseDto>(cacheKey);
+    if (cached) return cached;
+
+    let result = await this.rankMovieMatches(cleaned.title, targetYear);
+    if (!result.best) {
+      const normalized = await this.normalizeTitleWithLlm(
+        userId,
+        rawTitle,
+        hostname,
+      );
+      if (
+        normalized &&
+        normalizeForMatch(normalized.title) !== normalizeForMatch(cleaned.title)
+      ) {
+        result = await this.rankMovieMatches(
+          normalized.title,
+          targetYear ?? normalized.year,
+        );
+      }
+    }
+
+    // Misses are cached for a shorter time: TMDB may add the title later.
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      result.best ? this.TTL_24H : this.TTL_1H,
+    );
+    return result;
+  }
+
+  private hostnameOf(pageUrl?: string): string | undefined {
+    if (!pageUrl) return undefined;
+    try {
+      return new URL(pageUrl.includes('://') ? pageUrl : `https://${pageUrl}`)
+        .hostname;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async rankMovieMatches(
+    query: string,
+    year?: number,
+  ): Promise<ResolveMovieResponseDto> {
+    const movies = (await this.searchMovies(query)).filter(
+      (m) => m.mediaType === 'movie',
+    );
+    const target = normalizeForMatch(query);
+    const score = (m: MovieResultDto) => {
+      const exactTitle =
+        normalizeForMatch(m.title) === target ||
+        normalizeForMatch(m.originalTitle) === target;
+      const releaseYear = Number(m.releaseYear);
+      // An off-by-one year (festival vs. release date) only counts for an
+      // exact title- otherwise it lifts unrelated movies from nearby years.
+      const yearScore = !year
+        ? 0
+        : releaseYear === year
+          ? 50
+          : exactTitle && Math.abs(releaseYear - year) === 1
+            ? 20
+            : 0;
+      return (exactTitle ? 100 : 0) + yearScore;
+    };
+    // searchMovies is already sorted by popularity, so ties keep that order.
+    const ranked = movies
+      .map((movie, index) => ({ movie, index, score: score(movie) }))
+      .sort((a, b) => b.score - a.score || a.index - b.index)
+      .map((r) => r.movie);
+
+    return {
+      query,
+      best: ranked[0] ?? null,
+      alternatives: ranked.slice(1, 1 + RESOLVE_ALTERNATIVES_LIMIT),
+    };
+  }
+
+  /** Returns null on any failure or timeout- resolving must never 500 because of the LLM. */
+  private async normalizeTitleWithLlm(
+    userId: number,
+    rawTitle: string,
+    hostname?: string,
+  ): Promise<{ title: string; year?: number } | null> {
+    try {
+      const startedAt = Date.now();
+      const completion = await this.groq.chat.completions.create(
+        {
+          model: 'openai/gpt-oss-120b',
+          temperature: 0,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'user',
+              content:
+                'This is the title of a web page where someone is watching a movie' +
+                (hostname ? ` (site: ${hostname})` : '') +
+                `: "${rawTitle}".\n` +
+                'Return the real movie title as listed on TMDB (original or English title) and its release year if present. ' +
+                'Respond ONLY with JSON of the shape {"title": string | null, "year": number | null}. ' +
+                'Use null for title if this is not a movie.',
+            },
+          ],
+        },
+        { timeout: RESOLVE_LLM_TIMEOUT_MS, maxRetries: 0 },
+      );
+
+      this.aiUsageLogService
+        .logUsage({
+          userId,
+          provider: 'groq',
+          wasFailover: false,
+          requestType: 'title_resolve',
+          tokenCount: completion.usage?.total_tokens ?? null,
+          latencyMs: Date.now() - startedAt,
+        })
+        .catch((err: unknown) =>
+          this.logger.warn(`AI usage logging failed: ${getErrorMessage(err)}`),
+        );
+
+      const parsed = JSON.parse(
+        completion.choices[0]?.message?.content || '{}',
+      ) as { title?: unknown; year?: unknown };
+      const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+      if (!title) return null;
+      const llmYear = Number(parsed.year);
+      return {
+        title,
+        ...(Number.isInteger(llmYear) && llmYear > 1870 && { year: llmYear }),
+      };
+    } catch (error: unknown) {
+      this.logger.warn(
+        `Title normalization via LLM failed: ${getErrorMessage(error)}`,
+      );
+      return null;
     }
   }
 

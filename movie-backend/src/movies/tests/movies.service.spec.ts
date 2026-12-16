@@ -8,6 +8,7 @@ import { of } from 'rxjs';
 import { MoviesService } from '../movies.service';
 import { WatchlistItem } from '../watchlist-entity';
 import { MovieDetailsExtendedDto } from '../dto/movie-details-extended.dto';
+import { MovieResultDto } from '../dto/movie-result.dto';
 import { User } from '../../users/users.entity';
 import { VectorService } from '../../vector/vector.service';
 import { ActivityService } from '../../activity/activity.service';
@@ -696,6 +697,148 @@ describe('MoviesService', () => {
 
       expect(mockWatchlistRepo.update).not.toHaveBeenCalled();
       expect(stats.totalMinutes).toBe(0);
+    });
+  });
+  describe('resolveMovie', () => {
+    const movie = (
+      id: number,
+      title: string,
+      releaseYear: string,
+      mediaType: 'movie' | 'tv' = 'movie',
+    ): MovieResultDto => ({
+      id,
+      title,
+      originalTitle: title,
+      description: '',
+      releaseYear,
+      rating: 8,
+      posterUrl: `https://image.tmdb.org/t/p/w500/${id}.jpg`,
+      mediaType,
+      releaseDate: `${releaseYear}-01-01`,
+    });
+
+    const dunePartTwo = movie(693134, 'Dune: Part Two', '2024');
+    const dune2021 = movie(438631, 'Dune', '2021');
+    const dune1984 = movie(841, 'Dune', '1984');
+    const duneProphecy = movie(90228, 'Dune: Prophecy', '2024', 'tv');
+
+    const mockGroqCreate = jest.fn();
+    const mockLogUsage = jest.fn().mockResolvedValue(undefined);
+    let searchSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      const internals = service as unknown as {
+        groq: unknown;
+        aiUsageLogService: unknown;
+      };
+      internals.groq = { chat: { completions: { create: mockGroqCreate } } };
+      internals.aiUsageLogService = { logUsage: mockLogUsage };
+      searchSpy = jest.spyOn(service, 'searchMovies');
+    });
+
+    const llmReply = (content: string) => ({
+      choices: [{ message: { content } }],
+      usage: { total_tokens: 42 },
+    });
+
+    it('cleans the raw title, prefers the exact title + year and returns up to 3 alternatives (movies only)', async () => {
+      searchSpy.mockResolvedValueOnce([
+        dunePartTwo,
+        duneProphecy,
+        dune2021,
+        dune1984,
+        movie(1, 'Dune Drifter', '2020'),
+        movie(2, 'Jodorowsky’s Dune', '2013'),
+      ]);
+
+      const result = await service.resolveMovie(
+        1,
+        'Дюна (2021) дивитись онлайн — HDRezka',
+        undefined,
+        'hdrezka.ag',
+      );
+
+      expect(searchSpy).toHaveBeenCalledWith('Дюна');
+      // "Дюна" is not an exact match for the English titles, so the year decides.
+      expect(result.best?.id).toBe(dune2021.id);
+      expect(result.alternatives.map((m) => m.id)).toEqual([
+        dunePartTwo.id,
+        dune1984.id,
+        1,
+      ]);
+      expect(
+        [result.best, ...result.alternatives].some(
+          (m) => m?.mediaType === 'tv',
+        ),
+      ).toBe(false);
+      expect(mockGroqCreate).not.toHaveBeenCalled();
+    });
+
+    it('ranks an exact title match above more popular partial matches', async () => {
+      searchSpy.mockResolvedValueOnce([dunePartTwo, dune2021, dune1984]);
+
+      const result = await service.resolveMovie(1, 'Dune', 1984);
+
+      expect(result.best?.id).toBe(dune1984.id);
+      expect(result.alternatives[0].id).toBe(dune2021.id);
+    });
+
+    it('asks the LLM to normalize the title once when TMDB finds nothing, then retries', async () => {
+      searchSpy.mockResolvedValueOnce([]).mockResolvedValueOnce([dune2021]);
+      mockGroqCreate.mockResolvedValueOnce(
+        llmReply('{"title": "Dune", "year": 2021}'),
+      );
+
+      const result = await service.resolveMovie(
+        1,
+        'DUNE.2021.1080p.WEB-DL.x264',
+      );
+
+      expect(mockGroqCreate).toHaveBeenCalledTimes(1);
+      expect(searchSpy).toHaveBeenCalledTimes(2);
+      expect(searchSpy).toHaveBeenLastCalledWith('Dune');
+      expect(result.best?.id).toBe(dune2021.id);
+      expect(mockLogUsage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 1,
+          provider: 'groq',
+          requestType: 'title_resolve',
+          tokenCount: 42,
+        }),
+      );
+    });
+
+    it('returns an empty result (never throws) when the LLM call fails or times out', async () => {
+      searchSpy.mockResolvedValue([]);
+      mockGroqCreate.mockRejectedValueOnce(new Error('Request timed out.'));
+
+      const result = await service.resolveMovie(1, 'Some obscure page title');
+
+      expect(result).toEqual({
+        query: 'Some obscure page title',
+        best: null,
+        alternatives: [],
+      });
+    });
+
+    it('returns an empty result when the LLM says it is not a movie', async () => {
+      searchSpy.mockResolvedValue([]);
+      mockGroqCreate.mockResolvedValueOnce(llmReply('{"title": null}'));
+
+      const result = await service.resolveMovie(1, 'My holiday video');
+
+      expect(result.best).toBeNull();
+      expect(searchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns a cached result without searching again', async () => {
+      const cached = { query: 'Dune', best: dune2021, alternatives: [] };
+      mockCacheManager.get.mockResolvedValueOnce(cached);
+
+      await expect(service.resolveMovie(1, 'Dune (2021)')).resolves.toBe(
+        cached,
+      );
+      expect(searchSpy).not.toHaveBeenCalled();
     });
   });
 });

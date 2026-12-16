@@ -50,6 +50,15 @@ interface AuthenticatedRequest extends Request {
 const REFRESH_COOKIE_NAME = 'refresh_token';
 const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
+// Clients without a browser cookie jar (the React Native app and the browser
+// extension) get the refresh token in the response body instead of relying on
+// the httpOnly cookie. Each sends its own x-client-platform value so logs show
+// the real client.
+const BODY_REFRESH_TOKEN_PLATFORMS = new Set(['mobile', 'extension']);
+
+const returnsRefreshTokenInBody = (req: Request): boolean =>
+  BODY_REFRESH_TOKEN_PLATFORMS.has(String(req.headers['x-client-platform']));
+
 const refreshCookieOptions: CookieOptions = {
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
@@ -107,16 +116,16 @@ export class AuthController {
       maxAge: REFRESH_COOKIE_MAX_AGE_MS,
     });
 
-    // Mobile has no cookie jar to read the httpOnly cookie above, so it needs
-    // the refresh token in the body instead — gated behind this header so
-    // web (which never sends it) keeps relying solely on the httpOnly
-    // cookie, same as before.
-    const isMobileClient = req.headers['x-client-platform'] === 'mobile';
-
+    // Mobile and the extension can't read the httpOnly cookie above, so they
+    // get the refresh token in the body instead — gated behind the
+    // x-client-platform header so web (which never sends it) keeps relying
+    // solely on the httpOnly cookie, same as before.
     return {
       access_token: result.access_token,
       user: result.user,
-      ...(isMobileClient ? { refresh_token: result.refresh_token } : {}),
+      ...(returnsRefreshTokenInBody(req)
+        ? { refresh_token: result.refresh_token }
+        : {}),
     };
   }
 
@@ -151,12 +160,12 @@ export class AuthController {
       maxAge: REFRESH_COOKIE_MAX_AGE_MS,
     });
 
-    const isMobileClient = req.headers['x-client-platform'] === 'mobile';
-
     return {
       access_token: result.access_token,
       user: result.user,
-      ...(isMobileClient ? { refresh_token: result.refresh_token } : {}),
+      ...(returnsRefreshTokenInBody(req)
+        ? { refresh_token: result.refresh_token }
+        : {}),
     };
   }
 
