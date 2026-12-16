@@ -5,12 +5,16 @@
   "type": "module",
   "scripts": {
     "build": "vite build --mode pages && vite build --mode background && vite build --mode content",
+    "build:firefox": "vite build --mode pages-firefox && vite build --mode background-firefox && vite build --mode content-firefox",
+    "lint:firefox": "web-ext lint --source-dir dist-firefox",
+    "package:firefox": "web-ext build --source-dir dist-firefox --artifacts-dir artifacts --overwrite-dest",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",
+    "@types/node": "^22.0.0",
     "typescript": "~5.9.3",
     "vite": "^8.0.0",
-    "@types/node": "^22.0.0"
+    "web-ext": "^10.10.0"
   }
 }

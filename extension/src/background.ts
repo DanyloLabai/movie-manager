@@ -64,8 +64,11 @@ async function handle(
 
   switch (message.type) {
     case 'IS_ACTIVE':
+      // Without a hostname (Firefox iframes) only the login is checked here;
+      // runDetection checks the site again with the top frame's metadata.
       return ok(
-        !!(await getAuth()) && !(await isSiteDisabled(message.hostname)),
+        !!(await getAuth()) &&
+          !(message.hostname && (await isSiteDisabled(message.hostname))),
       );
 
     case 'VIDEO_DETECTED':
@@ -247,7 +250,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     if (!movie) return;
     chrome.notifications.create(alarm.name, {
       type: 'basic',
-      iconUrl: chrome.runtime.getURL('icon.png'),
+      iconUrl: chrome.runtime.getURL('icon-128.png'),
       title: 'LUMEN',
       message: `Finished ${movieLabel(movie)}? Click to rate it.`,
       priority: 1,

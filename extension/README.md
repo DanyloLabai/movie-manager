@@ -28,6 +28,29 @@ manifest's `host_permissions`. Rebuild after changing it.
 After code changes: `npm run build`, then the reload button on the extension card,
 then reload the open tabs.
 
+## Firefox / Zen (and other Gecko browsers)
+
+```bash
+npm run build:firefox       # -> dist-firefox/ (MV3 with background "scripts" + gecko id)
+npm run lint:firefox        # Mozilla's add-on linter, same checks as addons.mozilla.org
+npm run package:firefox     # -> artifacts/*.zip to upload to addons.mozilla.org
+```
+
+- Test without signing: `about:debugging` -> *This Firefox* (in Zen: *This Zen*) ->
+  **Load Temporary Add-on** -> pick `dist-firefox/manifest.json`. It is removed
+  when the browser restarts.
+- The add-on ID (`browser_specific_settings.gecko.id`) defaults to
+  `lumen@movietracker.ink` and can be overridden with `VITE_GECKO_ID`. It
+  is permanent once uploaded to AMO.
+- If Firefox didn't grant site access at install, the popup shows an
+  **Allow access** button.
+- No backend change is needed: Firefox doesn't apply CORS to background requests
+  to hosts in `host_permissions` (the `moz-extension://` origin is random per
+  install, so `CHROME_EXTENSION_ID` doesn't apply there).
+- AMO asks for the source code because the build is bundled: upload a zip of
+  this folder without `node_modules`, `dist*` and `artifacts`, e.g.
+  `git archive -o lumen-extension-source.zip HEAD:extension`.
+
 ## How it works
 
 - **Content script** (`src/content`, every frame): finds `<video>` elements

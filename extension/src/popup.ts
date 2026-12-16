@@ -1,5 +1,9 @@
+import { API_URL } from './api';
 import { sendToBackground, type AuthState, type Result } from './shared/messages';
 import type { AuthUser } from './shared/types';
+
+// Chrome grants these at install; Firefox may leave them for the user to allow.
+const REQUIRED_ORIGINS = ['<all_urls>', `${new URL(API_URL).origin}/*`];
 
 const $ = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -9,7 +13,19 @@ const accountView = $('account-view');
 const loginError = $('login-error');
 const loginButton = $<HTMLButtonElement>('login-button');
 
+async function renderPermissions(): Promise<void> {
+  const granted = await chrome.permissions.contains({ origins: REQUIRED_ORIGINS });
+  $('permissions-view').classList.toggle('hidden', granted);
+}
+
+$('grant-button').addEventListener('click', async () => {
+  // Must run directly in the click handler (user gesture).
+  await chrome.permissions.request({ origins: REQUIRED_ORIGINS });
+  await renderPermissions();
+});
+
 async function render(): Promise<void> {
+  await renderPermissions();
   const state = await sendToBackground<Result<AuthState>>({ type: 'GET_AUTH_STATE' });
   const loggedIn = state.ok && state.data.loggedIn;
   loginView.classList.toggle('hidden', loggedIn);

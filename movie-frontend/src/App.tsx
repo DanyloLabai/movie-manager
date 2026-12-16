@@ -28,6 +28,7 @@ import Notifications from "./pages/Notifications";
 import Settings from "./pages/Settings";
 import Admin from "./pages/Admin";
 import Discover from "./pages/Discover";
+import ExtensionPrivacy from "./pages/ExtensionPrivacy";
 import { ApiNotification } from "./components/ApiNotification";
 import BottomNav from "./components/BottomNav";
 import Sidebar, { SIDEBAR_PADDING_CLASS } from "./components/layout/Sidebar";
@@ -73,6 +74,8 @@ function AppRoutes() {
         <Route path="/reset-password" element={<ResetPassword />} />
 
         <Route path="/user/:id" element={<PublicProfile />} />
+
+        <Route path="/extension-privacy" element={<ExtensionPrivacy />} />
 
         <Route
           path="/top100/:type"
@@ -181,6 +184,7 @@ const CHROMELESS_PATHS = [
   "/verify-email",
   "/forgot-password",
   "/reset-password",
+  "/extension-privacy",
 ];
 
 function AppShell() {

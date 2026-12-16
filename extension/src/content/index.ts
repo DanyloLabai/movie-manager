@@ -12,16 +12,20 @@ import { showOverlay } from './overlay';
 
 const isTopFrame = window === window.top;
 
-/** Hostname of the site the user is on (for iframes: the top page's). */
-function topHostname(): string {
+/**
+ * Hostname of the site the user is on (for iframes: the top page's), or
+ * undefined when an iframe can't know it- Firefox has no
+ * location.ancestorOrigins. The background re-checks the site with the top
+ * frame's metadata before anything is resolved, so that's safe.
+ */
+function topHostname(): string | undefined {
   if (isTopFrame) return location.hostname;
   const ancestors = location.ancestorOrigins;
+  if (!ancestors?.length) return undefined;
   try {
-    return ancestors?.length
-      ? new URL(ancestors[ancestors.length - 1]).hostname
-      : '';
+    return new URL(ancestors[ancestors.length - 1]).hostname;
   } catch {
-    return '';
+    return undefined;
   }
 }
 
@@ -98,11 +102,13 @@ function listenToBackground(): void {
 
 async function main(): Promise<void> {
   const hostname = topHostname();
-  if (!hostname) return;
   let active: Result<boolean> | undefined;
   try {
-    // Logged in and not disabled for this site?
-    active = await sendToBackground<Result<boolean>>({ type: 'IS_ACTIVE', hostname });
+    // Logged in and not disabled for this site (when the site is known)?
+    active = await sendToBackground<Result<boolean>>({
+      type: 'IS_ACTIVE',
+      ...(hostname && { hostname }),
+    });
   } catch {
     return; // extension reloaded/updated: this orphaned script stays idle
   }

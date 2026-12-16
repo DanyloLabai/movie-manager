@@ -4,7 +4,7 @@ import { getAuth, setAuth, type StoredAuth } from './shared/storage';
 import type { AuthUser, Movie, ResolveResult } from './shared/types';
 
 /** LUMEN backend, set at build time via VITE_API_URL. */
-const API_URL = (
+export const API_URL = (
   import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 

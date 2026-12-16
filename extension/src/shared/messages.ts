@@ -2,7 +2,7 @@ import type { AuthUser, Movie, PageMeta } from './types';
 
 // Content script -> background
 export type ContentToBackground =
-  | { type: 'IS_ACTIVE'; hostname: string }
+  | { type: 'IS_ACTIVE'; hostname?: string }
   | { type: 'VIDEO_DETECTED'; duration: number }
   | { type: 'VIDEO_FINISHED' }
   | { type: 'MARK_WATCHED'; movie: Movie; rating?: number }
