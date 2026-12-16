@@ -60,6 +60,7 @@ interface RecommendationsCacheEntry {
 const FAVORITES_LIMIT = 10;
 const RESOLVE_ALTERNATIVES_LIMIT = 3;
 const RESOLVE_LLM_TIMEOUT_MS = 8000;
+const RESOLVE_MISS_TTL_MS = 10 * 60 * 1000;
 
 @Injectable()
 export class MoviesService {
@@ -301,7 +302,8 @@ export class MoviesService {
     };
     if (!cleaned.title) return empty;
 
-    const cacheKey = `resolve_v1:${normalizeForMatch(rawTitle)}:${targetYear ?? 'any'}:${hostname ?? ''}`;
+    // Bump the version whenever cleaning/ranking changes, so stale misses go away.
+    const cacheKey = `resolve_v2:${normalizeForMatch(rawTitle)}:${targetYear ?? 'any'}:${hostname ?? ''}`;
     const cached =
       await this.cacheManager.get<ResolveMovieResponseDto>(cacheKey);
     if (cached) return cached;
@@ -324,11 +326,12 @@ export class MoviesService {
       }
     }
 
-    // Misses are cached for a shorter time: TMDB may add the title later.
+    // Misses are cached only briefly: TMDB may add the title later, and a
+    // transient TMDB/LLM failure shouldn't stick.
     await this.cacheManager.set(
       cacheKey,
       result,
-      result.best ? this.TTL_24H : this.TTL_1H,
+      result.best ? this.TTL_24H : RESOLVE_MISS_TTL_MS,
     );
     return result;
   }

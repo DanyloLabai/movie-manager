@@ -192,10 +192,9 @@ async function runDetection(tabId: number): Promise<void> {
   );
   log('resolved', { query, best: best && movieLabel(best), alternatives: alternatives.length });
   if (!best) {
-    await setTabState(tabId, {
-      shownMovieIds: state.shownMovieIds,
-      rawTitle: meta.rawTitle,
-    });
+    // Don't mark the page as handled: a reload retries (the backend caches
+    // misses briefly, so this stays cheap) instead of staying stuck.
+    await setTabState(tabId, { shownMovieIds: state.shownMovieIds });
     return;
   }
 
