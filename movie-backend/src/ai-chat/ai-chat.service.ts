@@ -9,7 +9,14 @@ import type { Cache } from 'cache-manager';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { generateText, generateObject } from 'ai';
+import {
+  generateText,
+  generateObject,
+  Output,
+  stepCountIs,
+  type LanguageModel,
+  type ToolSet,
+} from 'ai';
 import { z } from 'zod';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createDeepSeek } from '@ai-sdk/deepseek';
@@ -24,6 +31,7 @@ import { AiUsageLogService } from './ai-usage-log.service';
 import { AiProvider } from './ai-usage-log.entity';
 import { WatchTogetherPick } from './watch-together-pick.entity';
 import { getErrorMessage } from '../common/utils/error.utils';
+import { ChatToolsService, ChatToolAction } from './chat-tools.service';
 
 const titleEntrySchema = z.object({
   title: z
@@ -147,6 +155,35 @@ interface TitleGuess {
   director?: string | null;
 }
 
+export interface ChatResponse {
+  message: string;
+  movies?: MovieResultDto[];
+  reasoning?: RecommendationReason[];
+  actions?: ChatToolAction[];
+}
+
+interface ChatProviderConfig {
+  provider: AiProvider;
+  label: string;
+  model: LanguageModel;
+  timeoutMs?: number;
+  providerOptions?: Record<string, Record<string, string>>;
+  temperature?: number;
+  // Groq (gpt-oss-120b) rejects tool calls combined with a JSON response
+  // format ("json mode cannot be combined with tool/function calling"), so it
+  // runs without tools. Verified against the live APIs 2026-12-16.
+  supportsTools: boolean;
+}
+
+// Tool-calling steps allowed per user message; one more step is always left
+// for the final structured answer.
+export const MAX_TOOL_STEPS = 3;
+
+// Without this nudge DeepSeek answers the forced final step (tools removed)
+// with empty whitespace instead of JSON.
+const TOOL_LIMIT_NOTE =
+  '[System: the tool limit for this message is reached. Do not call any more tools. Reply now with the final JSON answer, saying what was done and what was not.]';
+
 export const DEFAULT_AI_PROVIDER_TIMEOUT_MS = 15000;
 export const DEFAULT_DEEPSEEK_PROVIDER_TIMEOUT_MS = 150000;
 export const DEFAULT_OPENAI_PROVIDER_TIMEOUT_MS = 60000;
@@ -179,6 +216,7 @@ export class AiChatService {
     private moviesService: MoviesService,
     private vectorService: VectorService,
     private aiUsageLogService: AiUsageLogService,
+    private chatToolsService: ChatToolsService,
     @InjectRepository(WatchTogetherPick)
     private watchTogetherPickRepository: Repository<WatchTogetherPick>,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
@@ -225,11 +263,7 @@ export class AiChatService {
     messages: ChatMessage[],
     userId: number,
     shownMovieIds: number[] = [],
-  ): Promise<{
-    message: string;
-    movies?: MovieResultDto[];
-    reasoning?: RecommendationReason[];
-  }> {
+  ): Promise<ChatResponse> {
     const latestUserMessage =
       [...messages].reverse().find((m) => m.role === 'user')?.content || '';
 
@@ -269,58 +303,67 @@ export class AiChatService {
       content: m.content,
     }));
 
-    try {
-      this.logger.log('Calling OpenAI (gpt-5.6-luna) with generateObject...');
-      const startedAt = Date.now();
-      const { tokenCount, ...response } = await this.generateAiResponse(
-        this.openaiClient.responses('gpt-5.6-luna'),
-        systemPrompt,
-        formattedMessages,
-        userContextData,
-        alreadyShownIds,
-        relevantPreferences,
-        this.openaiProviderTimeoutMs,
-        { openai: { reasoningEffort: 'medium' } },
-      );
-      this.logger.log('Response served by OpenAI (primary)');
-      this.aiUsageLogService
-        .logUsage({
-          userId,
-          provider: 'openai',
-          wasFailover: false,
-          requestType: 'chat',
-          tokenCount,
-          latencyMs: Date.now() - startedAt,
-        })
-        .catch((err: unknown) =>
-          this.logger.warn(`AI usage logging failed: ${getErrorMessage(err)}`),
-        );
-      return response;
-    } catch (openaiError: unknown) {
-      this.logger.error(
-        `OpenAI failed: ${openaiError instanceof Error ? openaiError.message : String(openaiError)}`,
-      );
-      this.logger.warn('Falling back to DeepSeek...');
+    // Changes made by tools are collected across provider attempts: if a
+    // provider executes a tool and then fails, the next one is told about it
+    // instead of redoing it or claiming nothing happened.
+    const actions: ChatToolAction[] = [];
+    const tools = this.chatToolsService.buildTools(userId, actions);
+
+    const providers: ChatProviderConfig[] = [
+      {
+        provider: 'openai',
+        label: 'OpenAI (primary)',
+        model: this.openaiClient.responses('gpt-5.6-luna'),
+        timeoutMs: this.openaiProviderTimeoutMs,
+        providerOptions: { openai: { reasoningEffort: 'medium' } },
+        supportsTools: true,
+      },
+      {
+        provider: 'deepseek',
+        label: 'DeepSeek (1st fallback)',
+        model: this.deepseekClient('deepseek-v4-pro'),
+        timeoutMs: this.deepseekProviderTimeoutMs,
+        temperature: 0.5,
+        supportsTools: true,
+      },
+      {
+        provider: 'gemini',
+        label: 'Gemini (2nd fallback)',
+        model: this.geminiClient('gemini-flash-latest'),
+        temperature: 0.5,
+        supportsTools: true,
+      },
+      {
+        provider: 'groq',
+        label: 'Groq (3rd fallback)',
+        model: this.groqClient('openai/gpt-oss-120b'),
+        temperature: 0.5,
+        supportsTools: false,
+      },
+    ];
+
+    let lastError: unknown;
+    for (const [index, chatProvider] of providers.entries()) {
+      const isFailover = index > 0;
       try {
-        this.logger.log('Calling DeepSeek with generateObject...');
+        this.logger.log(`Calling ${chatProvider.label}...`);
         const startedAt = Date.now();
         const { tokenCount, ...response } = await this.generateAiResponse(
-          this.deepseekClient('deepseek-v4-pro'),
-          systemPrompt,
+          chatProvider,
+          systemPrompt +
+            this.buildToolsPromptSection(chatProvider.supportsTools, actions),
           formattedMessages,
           userContextData,
           alreadyShownIds,
           relevantPreferences,
-          this.deepseekProviderTimeoutMs,
-          undefined,
-          0.5,
+          chatProvider.supportsTools ? tools : undefined,
         );
-        this.logger.log('Response served by DeepSeek (1st fallback)');
+        this.logger.log(`Response served by ${chatProvider.label}`);
         this.aiUsageLogService
           .logUsage({
             userId,
-            provider: 'deepseek',
-            wasFailover: true,
+            provider: chatProvider.provider,
+            wasFailover: isFailover,
             requestType: 'chat',
             tokenCount,
             latencyMs: Date.now() - startedAt,
@@ -330,114 +373,68 @@ export class AiChatService {
               `AI usage logging failed: ${getErrorMessage(err)}`,
             ),
           );
-        return response;
-      } catch (deepseekError: unknown) {
+        const uniqueActions = dedupeActions(actions);
+        return {
+          ...response,
+          ...(uniqueActions.length > 0 && { actions: uniqueActions }),
+        };
+      } catch (error: unknown) {
+        lastError = error;
         this.logger.error(
-          `DeepSeek failed: ${deepseekError instanceof Error ? deepseekError.message : String(deepseekError)}`,
+          `${chatProvider.label} failed: ${getErrorMessage(error)}`,
         );
-        this.logger.warn('Falling back to Gemini...');
-        try {
-          const startedAt = Date.now();
-          const { tokenCount, ...response } = await this.generateAiResponse(
-            this.geminiClient('gemini-flash-latest'),
-            systemPrompt,
-            formattedMessages,
-            userContextData,
-            alreadyShownIds,
-            relevantPreferences,
-            undefined,
-            undefined,
-            0.5,
-          );
-          this.logger.log('Response served by Gemini (2nd fallback)');
-          this.aiUsageLogService
-            .logUsage({
-              userId,
-              provider: 'gemini',
-              wasFailover: true,
-              requestType: 'chat',
-              tokenCount,
-              latencyMs: Date.now() - startedAt,
-            })
-            .catch((err: unknown) =>
-              this.logger.warn(
-                `AI usage logging failed: ${getErrorMessage(err)}`,
-              ),
-            );
-          return response;
-        } catch (geminiError: unknown) {
-          this.logger.error(
-            `Gemini failed: ${geminiError instanceof Error ? geminiError.message : String(geminiError)}`,
-          );
-          this.logger.warn('Falling back to Groq...');
-          try {
-            const startedAt = Date.now();
-            const { tokenCount, ...response } = await this.generateAiResponse(
-              this.groqClient('openai/gpt-oss-120b'),
-              systemPrompt,
-              formattedMessages,
-              userContextData,
-              alreadyShownIds,
-              relevantPreferences,
-              undefined,
-              undefined,
-              0.5,
-            );
-            this.logger.log('Response served by Groq (3rd fallback)');
-            this.aiUsageLogService
-              .logUsage({
-                userId,
-                provider: 'groq',
-                wasFailover: true,
-                requestType: 'chat',
-                tokenCount,
-                latencyMs: Date.now() - startedAt,
-              })
-              .catch((err: unknown) =>
-                this.logger.warn(
-                  `AI usage logging failed: ${getErrorMessage(err)}`,
-                ),
-              );
-            return response;
-          } catch (groqError: unknown) {
-            const groqMessage =
-              groqError instanceof Error
-                ? groqError.message
-                : String(groqError);
-            throw new InternalServerErrorException(
-              'All AI services are currently unavailable',
-              groqMessage,
-            );
-          }
+        if (index < providers.length - 1) {
+          this.logger.warn(`Falling back to ${providers[index + 1].label}...`);
         }
       }
     }
+
+    throw new InternalServerErrorException(
+      'All AI services are currently unavailable',
+      getErrorMessage(lastError),
+    );
   }
 
   private async generateAiResponse(
-    model: ReturnType<typeof this.groqClient>,
+    chatProvider: ChatProviderConfig,
     systemPrompt: string,
     messages: Array<{ role: 'user' | 'assistant'; content: string }>,
     userContextData: UserContextData,
     alreadyShownIds: Set<number>,
     relevantPreferences: RecommendationReason[],
-    timeoutMs?: number,
-    providerOptions?: Record<string, Record<string, string>>,
-    temperature?: number,
+    tools?: ToolSet,
   ): Promise<{
     message: string;
     movies?: MovieResultDto[];
     reasoning?: RecommendationReason[];
     tokenCount?: number;
   }> {
-    const { object, usage } = await generateObject({
-      model,
+    const { output: object, totalUsage } = await generateText({
+      model: chatProvider.model,
       system: systemPrompt,
       messages,
-      schema: aiResponseSchema,
-      abortSignal: this.newProviderAbortSignal(timeoutMs),
-      ...(temperature !== undefined ? { temperature } : {}),
-      ...(providerOptions ? { providerOptions } : {}),
+      output: Output.object({ schema: aiResponseSchema }),
+      ...(tools && {
+        tools,
+        stopWhen: stepCountIs(MAX_TOOL_STEPS + 1),
+        prepareStep: ({ stepNumber, messages: stepMessages }) =>
+          stepNumber >= MAX_TOOL_STEPS
+            ? {
+                activeTools: [],
+                messages: [
+                  ...stepMessages,
+                  { role: 'user' as const, content: TOOL_LIMIT_NOTE },
+                ],
+              }
+            : undefined,
+      }),
+      abortSignal: this.newProviderAbortSignal(chatProvider.timeoutMs),
+      ...(chatProvider.temperature !== undefined
+        ? { temperature: chatProvider.temperature }
+        : {}),
+      ...(chatProvider.providerOptions
+        ? { providerOptions: chatProvider.providerOptions }
+        : {}),
     });
 
     let foundMovies: MovieResultDto[] = [];
@@ -460,10 +457,68 @@ export class AiChatService {
         relevantPreferences.length > 0 && {
           reasoning: relevantPreferences,
         }),
-      ...(usage?.totalTokens !== undefined && {
-        tokenCount: usage.totalTokens,
+      ...(totalUsage?.totalTokens !== undefined && {
+        tokenCount: totalUsage.totalTokens,
       }),
     };
+  }
+
+  private buildToolsPromptSection(
+    toolsEnabled: boolean,
+    executedActions: ChatToolAction[],
+  ): string {
+    if (!toolsEnabled) {
+      return `
+---
+
+LIST MANAGEMENT:
+You cannot change the user's lists right now. If the user asks you to add something to their watchlist, mark it as
+watched or rate it (e.g. "оціни Оппенгеймер на 8" means the user wants to SAVE their own rating 8- it is not a request
+for your opinion), say briefly that this is temporarily unavailable and that they can use the "Add" button on the
+card instead- and put that title in "titles" (force: true) so its card is shown. Never claim you changed a list.
+${this.buildExecutedActionsNote(executedActions)}`;
+    }
+
+    return `
+---
+
+LIST MANAGEMENT TOOLS:
+You can change the CURRENT user's own lists with tools: add_to_watchlist, mark_as_watched, rate_movie.
+- Call them ONLY when the user explicitly asks to add / mark as watched / rate something (e.g. "додай Дюну 2021 у
+  список", "mark Interstellar as watched, rating 9", "оціни Оппенгеймер на 8"). Never on your own initiative and never
+  for recommendations.
+- Pass the title as the user wrote it in "title", and the original/English title in "englishTitle" if you know it.
+  Pass "year" ONLY when the user stated it or chose it from candidates you offered- never guess it.
+- Ratings are 1-10 (half points allowed). If the user's rating is out of range or on another scale and the
+  conversion isn't obvious, ask instead of calling the tool.
+- Tool results:
+  "done"- confirm briefly (title, year, and the rating if any).
+  "already_in_list"- tell the user it is already in their list (watched or planned, per "isWatched").
+  "ambiguous"- NOTHING was changed. Ask which one they mean, naming each candidate with its year, and put the
+    candidates in "titles" as "Title (YYYY)" with force: true so the user sees their cards.
+  "not_found"- say you could not find it and ask them to check the title.
+  "invalid_arguments" / "error"- explain briefly; never pretend it worked.
+- NEVER say you added, marked or rated something unless a tool returned "done" for it.
+- For a pure list action leave "titles" and "concepts" empty (except for the "ambiguous" case above).
+${this.buildExecutedActionsNote(executedActions)}`;
+  }
+
+  private buildExecutedActionsNote(executedActions: ChatToolAction[]): string {
+    if (executedActions.length === 0) return '';
+    const lines = dedupeActions(executedActions).map((a) => {
+      const name = `"${a.title}" (${a.releaseYear})`;
+      const rating = a.rating !== undefined ? `, rating ${a.rating}` : '';
+      if (a.type === 'added_to_watchlist')
+        return `- added ${name} to the watchlist`;
+      if (a.type === 'marked_watched')
+        return `- marked ${name} as watched${rating}`;
+      return `- rated ${name}${rating}`;
+    });
+    return `
+ALREADY DONE FOR THIS MESSAGE (an earlier attempt saved these changes, then failed before replying):
+${lines.join('\n')}
+These changes ARE saved. Do NOT call tools for them again- just confirm them to the user as done.
+`;
   }
 
   async identifyMovieFromPhoto(
@@ -1285,4 +1340,13 @@ Respond in Ukrainian. Keep "message" to 1-2 friendly sentences.`;
     const ttlMs = 604800000;
     await this.cacheManager.set(key, messages, ttlMs);
   }
+}
+
+function dedupeActions(actions: ChatToolAction[]): ChatToolAction[] {
+  // A later action on the same movie (e.g. a new rating) replaces the earlier one.
+  const byKey = new Map<string, ChatToolAction>();
+  for (const action of actions) {
+    byKey.set(`${action.type}:${action.tmdbId}`, action);
+  }
+  return [...byKey.values()];
 }

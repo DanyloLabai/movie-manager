@@ -6,6 +6,17 @@ export type RecommendationReason = {
   similarityScore: number;
 };
 
+/** A list change the AI chat made through a tool (mirrors the backend ChatToolAction). */
+export type ChatToolAction = {
+  type: "added_to_watchlist" | "marked_watched" | "rated";
+  tmdbId: number;
+  title: string;
+  posterUrl: string | null;
+  mediaType: "movie" | "tv";
+  releaseYear: string;
+  rating?: number;
+};
+
 export type AIMessage = {
   role: "user" | "assistant" | "system";
   content: string;
@@ -32,12 +43,14 @@ export async function aiSearch(payload: {
   message?: string;
   movies?: MovieResult[];
   reasoning?: RecommendationReason[];
+  actions?: ChatToolAction[];
 }> {
   const res = await api.post("/ai/search", payload);
   return res.data as {
     message?: string;
     movies?: MovieResult[];
     reasoning?: RecommendationReason[];
+    actions?: ChatToolAction[];
   };
 }
 

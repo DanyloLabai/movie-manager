@@ -1,5 +1,11 @@
 import * as aiApi from "../api/ai.api";
-import type { AIMessage, AiUsage, RecommendationReason } from "../api/ai.api";
+import { apiEventBus } from "../api/index";
+import type {
+  AIMessage,
+  AiUsage,
+  ChatToolAction,
+  RecommendationReason,
+} from "../api/ai.api";
 import type { MovieResult } from "../types/movie.types";
 import { logError } from "../utils/logError";
 
@@ -9,7 +15,11 @@ export interface ChatMessage {
   movies?: MovieResult[];
   reasoning?: RecommendationReason[];
   imageUrl?: string;
+  actions?: ChatToolAction[];
 }
+
+/** Fired after the AI chat changed the user's lists, so open list views can refetch. */
+export const WATCHLIST_UPDATED_EVENT = "watchlist:updated";
 
 export interface AiChatState {
   messages: ChatMessage[];
@@ -273,9 +283,13 @@ export async function sendMessage(
           text: response.message || copy.defaultFound,
           movies: response.movies,
           reasoning: response.reasoning,
+          actions: response.actions,
         },
       ],
     });
+    if (response.actions && response.actions.length > 0) {
+      apiEventBus.dispatchEvent(new CustomEvent(WATCHLIST_UPDATED_EVENT));
+    }
   } catch (error: unknown) {
     if (token !== sessionToken) return;
     const apiError = error as { response?: { status?: number } };

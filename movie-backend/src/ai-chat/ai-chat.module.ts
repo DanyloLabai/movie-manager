@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AiChatService } from './ai-chat.service';
+import { ChatToolsService } from './chat-tools.service';
 import { AiChatController } from './ai-chat.controller';
 import { AiUsageModule } from './ai-usage.module';
 import { MoviesModule } from 'src/movies/movies.module';
@@ -15,7 +16,7 @@ import { WatchTogetherPick } from './watch-together-pick.entity';
     VectorModule,
     AiUsageModule,
   ],
-  providers: [AiChatService],
+  providers: [AiChatService, ChatToolsService],
   controllers: [AiChatController],
   exports: [AiUsageModule],
 })

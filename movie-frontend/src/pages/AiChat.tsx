@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import type { RecommendationReason } from "../api/ai.api";
+import type { ChatToolAction, RecommendationReason } from "../api/ai.api";
 import * as moviesApi from "../api/movies.api";
 import * as aiChatStore from "../store/aiChatStore";
 import type { AiChatCopy } from "../store/aiChatStore";
@@ -87,6 +87,55 @@ function WhyThisHint({ reasoning }: { reasoning: RecommendationReason[] }) {
   );
 }
 
+function ActionConfirmations({ actions }: { actions: ChatToolAction[] }) {
+  const { t } = useLang();
+  const navigate = useNavigate();
+
+  const label = (action: ChatToolAction) => {
+    if (action.type === "added_to_watchlist") return t("chat_action_added");
+    const stars = action.rating !== undefined ? ` ★${action.rating}` : "";
+    return action.type === "rated"
+      ? `${t("chat_action_rated")}${stars}`
+      : `${t("chat_action_watched")}${stars}`;
+  };
+
+  return (
+    <div className="flex flex-col gap-2 w-full">
+      {actions.map((action) => (
+        <button
+          key={`${action.type}:${action.tmdbId}`}
+          type="button"
+          onClick={() =>
+            navigate(`/movie/${action.tmdbId}?type=${action.mediaType}`)
+          }
+          className="flex items-center gap-3 p-2 pr-4 border border-[#d9ac54]/30 rounded-[10px] bg-[rgba(217,172,84,.06)] hover:border-[#d9ac54]/55 transition max-w-[360px] text-left"
+        >
+          <div className="w-[34px] h-[50px] rounded-[4px] bg-[#1c1a14] shrink-0 overflow-hidden">
+            {action.posterUrl && (
+              <img
+                src={action.posterUrl}
+                alt=""
+                className="w-full h-full object-cover"
+              />
+            )}
+          </div>
+          <div className="min-w-0 flex flex-col gap-0.5">
+            <span className="font-mono-ui text-[10px] font-semibold uppercase tracking-wider text-[#d9ac54]">
+              ✓ {label(action)}
+            </span>
+            <span className="text-[13px] text-[#f2ead9] truncate">
+              {action.title}
+              {action.releaseYear && action.releaseYear !== "N/A" && (
+                <span className="text-[#8f8574]"> · {action.releaseYear}</span>
+              )}
+            </span>
+          </div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const FAVORITES_CACHE_KEY = "movie_tracker_favorites_cache";
 const MAX_PHOTO_SIZE_BYTES = 8 * 1024 * 1024; // keep in sync with the backend
 const ALLOWED_PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -150,6 +199,13 @@ export default function AiChat() {
   }, [copy]);
 
   const isEmpty = messages.length <= 1;
+
+  // Movies the chat itself added/marked count as added on their cards too.
+  const chatActionIds = useMemo(
+    () =>
+      new Set(messages.flatMap((m) => (m.actions ?? []).map((a) => a.tmdbId))),
+    [messages],
+  );
 
   useEffect(() => {
     const vv = window.visualViewport;
@@ -665,11 +721,17 @@ export default function AiChat() {
                       </p>
                     )}
 
+                    {msg.actions && msg.actions.length > 0 && (
+                      <ActionConfirmations actions={msg.actions} />
+                    )}
+
                     {msg.movies && msg.movies.length > 0 && (
                       <div className="flex flex-col gap-3 w-full">
                         {msg.movies.map((movie) => {
                           const released = isReleased(movie);
-                          const added = addedIds.includes(movie.id);
+                          const added =
+                            addedIds.includes(movie.id) ||
+                            chatActionIds.has(movie.id);
                           return (
                             <div
                               key={movie.id}

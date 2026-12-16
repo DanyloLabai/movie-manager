@@ -2,6 +2,8 @@ import { useState, useEffect, useEffectEvent, useCallback, useRef } from "react"
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { saveScrollState, consumeScrollState } from "../utils/scrollRestoration";
 import * as moviesApi from "../api/movies.api";
+import { apiEventBus } from "../api/index";
+import { WATCHLIST_UPDATED_EVENT } from "../store/aiChatStore";
 import * as usersApi from "../api/users.api";
 import type { FriendRequest } from "../api/users.api";
 import * as quizApi from "../api/quiz.api";
@@ -225,6 +227,20 @@ export default function Watchlist() {
       fetchProfile();
     }
   }, [activeTab, fetchMovies, fetchProfile]);
+
+  // The AI chat keeps running after leaving its page, so a list change it
+  // makes can land while this page is open.
+  const refreshAfterChatAction = useEffectEvent(() => {
+    if (activeTab === "profile") fetchProfile();
+    else fetchMovies();
+  });
+
+  useEffect(() => {
+    const handler = () => refreshAfterChatAction();
+    apiEventBus.addEventListener(WATCHLIST_UPDATED_EVENT, handler);
+    return () =>
+      apiEventBus.removeEventListener(WATCHLIST_UPDATED_EVENT, handler);
+  }, []);
 
   useEffect(() => {
     if (isLoading || pendingScrollYRef.current === null) return;

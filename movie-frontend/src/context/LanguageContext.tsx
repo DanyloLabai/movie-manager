@@ -150,6 +150,9 @@ const translations = {
     chat_tv: "TV Show",
     chat_movie: "Movie",
     chat_why_this: "Why this?",
+    chat_action_added: "Added to watchlist",
+    chat_action_watched: "Marked as watched",
+    chat_action_rated: "Rated",
 
     quick_watchlist: "From my watchlist",
     quick_inception: "Similar to Inception",
@@ -731,6 +734,9 @@ const translations = {
     chat_tv: "Серіал",
     chat_movie: "Фільм",
     chat_why_this: "Чому саме це?",
+    chat_action_added: "Додано до списку",
+    chat_action_watched: "Позначено переглянутим",
+    chat_action_rated: "Оцінено",
 
     quick_watchlist: "З мого списку",
     quick_inception: "Схоже на Inception",
