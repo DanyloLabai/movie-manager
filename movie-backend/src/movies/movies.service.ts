@@ -401,8 +401,12 @@ export class MoviesService {
                 (hostname ? ` (site: ${hostname})` : '') +
                 `: "${rawTitle}".\n` +
                 'Return the real movie title as listed on TMDB (original or English title) and its release year if present. ' +
+                // The model often doesn't know recent releases- a cleaned-up
+                // title is still far more searchable than null.
+                "If you don't recognize the movie, return the title exactly as it appears on the page, but without the site name, " +
+                'quality tags and words like "watch online" / "дивитися онлайн" / "смотреть онлайн", in the original language. ' +
                 'Respond ONLY with JSON of the shape {"title": string | null, "year": number | null}. ' +
-                'Use null for title if this is not a movie.',
+                'Use null for title only if the page clearly is not about a movie.',
             },
           ],
         },

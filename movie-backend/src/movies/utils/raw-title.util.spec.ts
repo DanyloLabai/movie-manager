@@ -22,6 +22,22 @@ describe('cleanRawTitle', () => {
       undefined,
       { title: 'Дюна: Частина друга', year: 2024 },
     ],
+    [
+      'Посіпаки і монстряки (2026) дивитися онлайн українською в HD якості',
+      'uakino.best',
+      { title: 'Посіпаки і монстряки', year: 2026 },
+    ],
+    [
+      'Мультфільм Посіпаки і монстряки (2026) дивитися онлайн',
+      undefined,
+      { title: 'Посіпаки і монстряки', year: 2026 },
+    ],
+    ['Дюна дивитися онлайн у хорошій якості', undefined, { title: 'Дюна' }],
+    [
+      'Сериал Дюна: Пророчество смотреть онлайн в высоком качестве',
+      undefined,
+      { title: 'Дюна: Пророчество' },
+    ],
     ['Oppenheimer - Netflix', 'www.netflix.com', { title: 'Oppenheimer' }],
     ['Netflix | Dune', 'netflix.com', { title: 'Dune' }],
     [

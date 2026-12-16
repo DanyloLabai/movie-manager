@@ -37,6 +37,10 @@ const PAGE_ONLY = new Set<BackgroundRequest['type']>([
 // One detection per tab at a time (several frames can report a video at once).
 const detecting = new Map<number, Promise<void>>();
 
+// Diagnostics in the extension's own console (about:debugging / chrome://extensions
+// -> inspect). Only titles and hostnames, never tokens.
+const log = (...args: unknown[]) => console.info('[LUMEN]', ...args);
+
 const ok = <T>(data: T): Result<T> => ({ ok: true, data });
 const fail = (err: unknown): Result<never> => ({
   ok: false,
@@ -72,6 +76,9 @@ async function handle(
       );
 
     case 'VIDEO_DETECTED':
+      log(
+        `long video in tab ${tabId} (frame ${sender.frameId}), ${Math.round(message.duration / 60)} min`,
+      );
       if (tabId !== undefined) void detectMovie(tabId);
       return ok(null);
 
@@ -155,7 +162,7 @@ function detectMovie(tabId: number): Promise<void> {
   const running = detecting.get(tabId);
   if (running) return running;
   const job = runDetection(tabId)
-    .catch((err: unknown) => console.warn('LUMEN: detection failed', err))
+    .catch((err: unknown) => console.warn('[LUMEN] detection failed', err))
     .finally(() => detecting.delete(tabId));
   detecting.set(tabId, job);
   return job;
@@ -166,17 +173,24 @@ async function runDetection(tabId: number): Promise<void> {
   const meta = await sendToTopFrame<PageMetaResponse>(tabId, {
     type: 'GET_PAGE_META',
   });
-  if (!meta || meta.isTvContent || !meta.rawTitle) return;
-  if (!(await getAuth()) || (await isSiteDisabled(meta.hostname))) return;
+  if (!meta) return log('skip: no answer from the top frame (site disabled?)');
+  if (meta.isTvContent) return log('skip: JSON-LD says TV content', meta);
+  if (!meta.rawTitle) return log('skip: page has no title');
+  if (!(await getAuth())) return log('skip: not logged in');
+  if (await isSiteDisabled(meta.hostname)) return log('skip: site disabled');
 
   const state = await getTabState(tabId);
-  if (state.rawTitle === meta.rawTitle) return; // this page was handled already
+  if (state.rawTitle === meta.rawTitle) {
+    return log('skip: this page was handled already in this tab');
+  }
 
-  const { best, alternatives } = await api.resolveMovie(
+  log('resolving', meta);
+  const { best, alternatives, query } = await api.resolveMovie(
     meta.rawTitle,
     meta.hostname,
     meta.year,
   );
+  log('resolved', { query, best: best && movieLabel(best), alternatives: alternatives.length });
   if (!best) {
     await setTabState(tabId, {
       shownMovieIds: state.shownMovieIds,

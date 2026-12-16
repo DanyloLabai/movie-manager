@@ -32,6 +32,9 @@ function topHostname(): string | undefined {
 // The extension may have been reloaded under this (now orphaned) script.
 const ignore = () => undefined;
 
+// Diagnostics in the page's DevTools console; video facts only, no page data.
+const log = (message: string) => console.info(`[LUMEN] ${message}`);
+
 const tracked = new WeakSet<HTMLVideoElement>();
 let detectedReported = false;
 let finishedReported = false;
@@ -58,6 +61,16 @@ function trackVideo(video: HTMLVideoElement): void {
       sendToBackground({ type: 'VIDEO_FINISHED' }).catch(ignore);
     }
   };
+
+  log(`watching a <video> on ${location.hostname}`);
+  video.addEventListener('durationchange', () => {
+    const minutes = Math.round(video.duration / 60);
+    log(
+      Number.isFinite(video.duration)
+        ? `video duration ${minutes} min${video.duration < MIN_MOVIE_DURATION_SECONDS ? ' (too short, ignored)' : ''}`
+        : 'video duration unknown/live (ignored)',
+    );
+  });
 
   // A new source (next movie in an SPA player) starts a new detection.
   video.addEventListener('loadstart', () => {
