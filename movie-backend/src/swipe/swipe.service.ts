@@ -300,26 +300,12 @@ export class SwipeService {
         dto.tmdbId,
       );
       if (!existing) {
-        await this.moviesService.addToWatchlist(
-          userId,
-          dto.tmdbId,
-          dto.title,
-          dto.posterUrl,
-          'movie',
-          dto.releaseDate,
-        );
+        await this.moviesService.addToWatchlist(userId, dto.tmdbId, 'movie');
       }
       await this.moviesService.rateMovie(userId, dto.tmdbId, dto.rating);
     } else if (dto.action === 'watchlist') {
       try {
-        await this.moviesService.addToWatchlist(
-          userId,
-          dto.tmdbId,
-          dto.title,
-          dto.posterUrl,
-          'movie',
-          dto.releaseDate,
-        );
+        await this.moviesService.addToWatchlist(userId, dto.tmdbId, 'movie');
       } catch (error) {
         if (!(error instanceof BadRequestException)) throw error;
       }

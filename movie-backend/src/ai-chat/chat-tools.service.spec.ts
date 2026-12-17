@@ -157,10 +157,7 @@ describe('ChatToolsService', () => {
       expect(mockMoviesService.addToWatchlist).toHaveBeenCalledWith(
         userId,
         dune2021.id,
-        'Dune',
-        dune2021.posterUrl,
         'movie',
-        dune2021.releaseDate,
       );
       expect(actions).toEqual([
         expect.objectContaining({
@@ -339,9 +336,6 @@ describe('ChatToolsService', () => {
       );
       expect(mockMoviesService.addToWatchlist).toHaveBeenCalledWith(
         userId,
-        expect.anything(),
-        expect.anything(),
-        expect.anything(),
         expect.anything(),
         expect.anything(),
       );

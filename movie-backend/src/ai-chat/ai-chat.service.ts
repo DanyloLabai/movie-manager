@@ -298,10 +298,11 @@ export class AiChatService {
     );
 
     const systemPrompt = this.buildSystemPrompt(userContextData);
-    const formattedMessages = messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
+    // The DTO already rejects other roles; this keeps any other caller from
+    // passing a "system" message through to the model.
+    const formattedMessages = messages
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({ role: m.role, content: m.content }));
 
     // Changes made by tools are collected across provider attempts: if a
     // provider executes a tool and then fails, the next one is told about it

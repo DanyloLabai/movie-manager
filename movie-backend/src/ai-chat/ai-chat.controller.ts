@@ -36,7 +36,11 @@ import {
   DEFAULT_PHOTO_IDENTIFY_DAILY_LIMIT,
 } from './photo-identify-daily-limit.guard';
 import { AiUsageLogService } from './ai-usage-log.service';
-import type { ChatMessage } from './interfaces/chat-message.interface';
+import {
+  ChatSearchDto,
+  KEPT_HISTORY_MESSAGES,
+  SaveChatHistoryDto,
+} from './dto/chat-request.dto';
 import type { AuthenticatedRequest } from './interfaces/authenticated-request.interface';
 import { APP_TIME_ZONE, startOfDayInTimeZone } from '../common/timezone.util';
 import { User } from '../users/users.entity';
@@ -124,10 +128,7 @@ export class AiChatController {
   })
   @ApiResponse({ status: 200, description: 'AI search results' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
-  async search(
-    @Req() req: AuthenticatedRequest,
-    @Body() body: { messages: ChatMessage[]; shownMovieIds?: number[] },
-  ) {
+  async search(@Req() req: AuthenticatedRequest, @Body() body: ChatSearchDto) {
     const userId = req.user.userId;
     return this.aiChatService.searchMovieByDescription(
       body.messages,
@@ -227,10 +228,13 @@ export class AiChatController {
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   async saveHistory(
     @Req() req: AuthenticatedRequest,
-    @Body() body: { messages: ChatMessage[] },
+    @Body() body: SaveChatHistoryDto,
   ) {
     const userId = req.user.userId;
-    await this.aiChatService.saveHistory(userId, body.messages);
+    await this.aiChatService.saveHistory(
+      userId,
+      body.messages.slice(-KEPT_HISTORY_MESSAGES),
+    );
     return { success: true };
   }
 }

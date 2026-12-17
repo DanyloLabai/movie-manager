@@ -363,10 +363,7 @@ export class ChatToolsService {
       await this.moviesService.addToWatchlist(
         userId,
         movie.id,
-        movie.title,
-        movie.posterUrl ?? undefined,
         movie.mediaType,
-        movie.releaseDate ?? undefined,
       );
     } catch (err: unknown) {
       if (!(err instanceof BadRequestException)) throw err;

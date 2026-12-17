@@ -18,7 +18,7 @@ export type ChatToolAction = {
 };
 
 export type AIMessage = {
-  role: "user" | "assistant" | "system";
+  role: "user" | "assistant";
   content: string;
   movies?: MovieResult[];
   reasoning?: RecommendationReason[];

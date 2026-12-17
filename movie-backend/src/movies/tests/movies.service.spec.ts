@@ -153,31 +153,81 @@ describe('MoviesService', () => {
   });
 
   describe('addToWatchlist', () => {
+    const tmdbDetails = {
+      id: 550,
+      title: 'Fight Club',
+      overview: '',
+      releaseDate: '1999-10-15',
+      voteAverage: 8.4,
+      posterPath: '/poster.jpg',
+      backdropPath: null,
+      runtime: 139,
+      genres: [],
+      mediaType: 'movie' as const,
+      trailerUrl: null,
+      watchProviders: null,
+      productionCountries: [],
+      cast: [],
+    } as unknown as MovieDetailsExtendedDto;
+
+    let getDetailsSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      getDetailsSpy = jest
+        .spyOn(service, 'getMovieDetails')
+        .mockResolvedValue(tmdbDetails);
+    });
+
     it('should add a new item to the watchlist', async () => {
       mockWatchlistRepo.findOne.mockResolvedValue(null);
       const newItem = mockWatchlistItem();
       mockWatchlistRepo.create.mockReturnValue(newItem);
       mockWatchlistRepo.save.mockResolvedValue(newItem);
 
-      const result = await service.addToWatchlist(
-        1,
-        550,
-        'Fight Club',
-        '/poster.jpg',
-        'movie',
-      );
+      const result = await service.addToWatchlist(1, 550, 'movie');
 
       expect(result).toEqual(newItem);
       expect(mockWatchlistRepo.save).toHaveBeenCalledTimes(1);
       expect(mockCacheManager.del).not.toHaveBeenCalled();
     });
 
+    it('should store the title, poster and release date from TMDB', async () => {
+      mockWatchlistRepo.findOne.mockResolvedValue(null);
+      const newItem = mockWatchlistItem();
+      mockWatchlistRepo.create.mockReturnValue(newItem);
+      mockWatchlistRepo.save.mockResolvedValue(newItem);
+
+      await service.addToWatchlist(1, 550, 'movie');
+
+      expect(getDetailsSpy).toHaveBeenCalledWith(550, 'movie');
+      expect(mockWatchlistRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tmdbId: 550,
+          title: 'Fight Club',
+          posterUrl: 'https://image.tmdb.org/t/p/w500/poster.jpg',
+          releaseDate: '1999-10-15',
+        }),
+      );
+    });
+
+    it('should not add an id TMDB does not know', async () => {
+      mockWatchlistRepo.findOne.mockResolvedValue(null);
+      getDetailsSpy.mockRejectedValue(
+        new NotFoundException('Media details not found'),
+      );
+
+      await expect(service.addToWatchlist(1, 999999999)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockWatchlistRepo.save).not.toHaveBeenCalled();
+    });
+
     it('should throw BadRequestException if item already exists', async () => {
       mockWatchlistRepo.findOne.mockResolvedValue(mockWatchlistItem());
 
-      await expect(
-        service.addToWatchlist(1, 550, 'Fight Club'),
-      ).rejects.toThrow(BadRequestException);
+      await expect(service.addToWatchlist(1, 550)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('should use "movie" as default media type', async () => {
@@ -186,7 +236,7 @@ describe('MoviesService', () => {
       mockWatchlistRepo.create.mockReturnValue(newItem);
       mockWatchlistRepo.save.mockResolvedValue(newItem);
 
-      await service.addToWatchlist(1, 550, 'Fight Club');
+      await service.addToWatchlist(1, 550);
 
       expect(mockWatchlistRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({ mediaType: 'movie' }),

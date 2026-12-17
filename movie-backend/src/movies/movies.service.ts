@@ -1411,13 +1411,15 @@ export class MoviesService {
     };
   }
 
+  /**
+   * Title, poster and release date come from TMDB, never from the client: the
+   * stored title is later put into AI prompts (the user's chat, a friend's
+   * watch-together pick), the activity feed and the shared vector store.
+   */
   async addToWatchlist(
     userId: number,
     tmdbId: number,
-    title: string,
-    posterUrl?: string,
     mediaType: 'movie' | 'tv' = 'movie',
-    releaseDate?: string,
   ) {
     const existing = await this.watchlistRepo.findOne({
       where: { user: { id: userId }, tmdbId },
@@ -1426,6 +1428,14 @@ export class MoviesService {
     if (existing) {
       throw new BadRequestException('Media is already in your watchlist');
     }
+
+    // Throws NotFoundException for an id TMDB doesn't know.
+    const details = await this.getMovieDetails(tmdbId, mediaType);
+    const title = details.title;
+    const posterUrl = details.posterPath
+      ? `https://image.tmdb.org/t/p/w500${details.posterPath}`
+      : undefined;
+    const releaseDate = details.releaseDate || undefined;
 
     const newItem = this.watchlistRepo.create({
       tmdbId,
@@ -1457,20 +1467,18 @@ export class MoviesService {
         ),
       );
 
-    this.getMovieDetails(tmdbId, mediaType)
-      .then((details) => {
-        return this.vectorService.addMovieToVectorStore({
-          id: tmdbId,
-          title: title,
-          description: details.overview || '',
-          genres: details.genres || [],
-          releaseYear: details.releaseDate
-            ? parseInt(details.releaseDate.split('-')[0], 10) || null
-            : null,
-          voteAverage: details.voteAverage ?? null,
-          runtime: details.runtime ?? null,
-          mediaType,
-        });
+    this.vectorService
+      .addMovieToVectorStore({
+        id: tmdbId,
+        title,
+        description: details.overview || '',
+        genres: details.genres || [],
+        releaseYear: details.releaseDate
+          ? parseInt(details.releaseDate.split('-')[0], 10) || null
+          : null,
+        voteAverage: details.voteAverage ?? null,
+        runtime: details.runtime ?? null,
+        mediaType,
       })
       .catch((err: unknown) =>
         this.logger.error(

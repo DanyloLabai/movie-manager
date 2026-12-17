@@ -35,6 +35,7 @@ import {
   ResolveMovieDto,
   ResolveMovieResponseDto,
 } from './dto/resolve-movie.dto';
+import { AddToWatchlistDto } from './dto/add-to-watchlist.dto';
 
 interface RequestWithUser extends Request {
   user: {
@@ -228,23 +229,13 @@ export class MoviesController {
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   async addToWatchlist(
     @Req() req: RequestWithUser,
-    @Body()
-    body: {
-      tmdbId: number;
-      title: string;
-      posterUrl?: string;
-      mediaType: 'movie' | 'tv';
-      releaseDate?: string;
-    },
+    @Body() body: AddToWatchlistDto,
   ) {
     const userId = req.user.userId;
     return this.moviesService.addToWatchlist(
       userId,
       body.tmdbId,
-      body.title,
-      body.posterUrl,
       body.mediaType,
-      body.releaseDate,
     );
   }
 
