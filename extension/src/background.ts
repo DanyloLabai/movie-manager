@@ -101,6 +101,17 @@ async function handle(
       }
       return ok(null);
 
+    case 'RATE_MOVIE':
+      await api.rateMovie(message.movie, message.rating);
+      await clearReminder(message.movie.id);
+      if (tabId !== undefined) {
+        const state = await getTabState(tabId);
+        if (state.movie?.id === message.movie.id) {
+          await setTabState(tabId, { ...state, markedWatched: true, rated: true });
+        }
+      }
+      return ok(null);
+
     case 'REMIND_LATER':
       await setReminder(message.movie.id, message.movie);
       await chrome.alarms.create(`${REMINDER_PREFIX}${message.movie.id}`, {

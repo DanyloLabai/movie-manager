@@ -6,6 +6,7 @@ export type ContentToBackground =
   | { type: 'VIDEO_DETECTED'; duration: number }
   | { type: 'VIDEO_FINISHED' }
   | { type: 'MARK_WATCHED'; movie: Movie; rating?: number }
+  | { type: 'RATE_MOVIE'; movie: Movie; rating: number }
   | { type: 'REMIND_LATER'; movie: Movie }
   | { type: 'SELECT_MOVIE'; movie: Movie }
   | { type: 'REJECT_MOVIE' };

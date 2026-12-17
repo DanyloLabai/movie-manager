@@ -14,7 +14,7 @@ const AUTO_HIDE_MS = 2500;
 const STYLES = `
   :host { all: initial; }
   .card {
-    position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+    position: fixed; top: 16px; right: 16px;
     z-index: 2147483647; width: 380px; max-width: calc(100vw - 32px);
     box-sizing: border-box; padding: 14px; border-radius: 12px;
     background: #15120d; color: #f2ead9; border: 1px solid ${GOLD}66;
@@ -38,8 +38,8 @@ const STYLES = `
   button:disabled { opacity: .5; cursor: default; }
   .close { position: absolute; top: 6px; right: 8px; border: none; padding: 2px 6px; font-size: 16px; color: #8f8574; }
   .alt { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; border-radius: 8px; padding: 6px; margin-bottom: 4px; }
-  .stars { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin-bottom: 8px; }
-  .stars button { padding: 6px 0; border-radius: 6px; }
+  .stars { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 10px; }
+  .stars button { padding: 8px 0; border-radius: 8px; font-size: 14px; font-weight: 600; }
   .muted { color: #8f8574; font-size: 12px; }
   .error { color: #e08a7a; font-size: 12px; margin-top: 8px; }
 `;
@@ -101,14 +101,12 @@ function hide(): void {
 }
 
 function poster(movie: Movie, small = false): HTMLElement {
-  const img = h('img', {
-    className: small ? 'poster small' : 'poster',
-    alt: '',
-    src: movie.posterUrl ?? '',
-  });
-  // Some sites' CSP blocks external images- just drop the poster then.
-  img.onerror = () => img.replaceWith(h('div', { className: img.className }));
-  if (!movie.posterUrl) img.removeAttribute('src');
+  const className = small ? 'poster small' : 'poster';
+  const placeholder = () => h('div', { className });
+  if (!movie.posterUrl) return placeholder();
+  const img = h('img', { className, alt: '', src: movie.posterUrl });
+  // Some sites' CSP blocks external images- show the empty frame instead.
+  img.onerror = () => img.replaceWith(placeholder());
   return img;
 }
 
@@ -175,7 +173,7 @@ function detectedCard(movie: Movie, alternatives: Movie[]): void {
               void runAction(
                 card,
                 () => sendToBackground({ type: 'MARK_WATCHED', movie }),
-                () => showMessage(movie, `Marked as watched ✓`),
+                () => rateCard(movie, true),
               ),
           }),
           h('button', {
@@ -233,7 +231,11 @@ function alternativesCard(rejected: Movie, alternatives: Movie[]): void {
   render(card);
 }
 
-function rateCard(movie: Movie): void {
+/**
+ * Rating picker. `justMarked`: shown right after "Mark as watched", so only the
+ * rating is saved; otherwise (end of the movie) it also adds + marks watched.
+ */
+function rateCard(movie: Movie, justMarked = false): void {
   const card = h('div', { className: 'card' });
   const stars = h('div', { className: 'stars' });
   for (let rating = 1; rating <= 10; rating++) {
@@ -244,7 +246,12 @@ function rateCard(movie: Movie): void {
         onclick: () =>
           void runAction(
             card,
-            () => sendToBackground({ type: 'MARK_WATCHED', movie, rating }),
+            () =>
+              sendToBackground(
+                justMarked
+                  ? { type: 'RATE_MOVIE', movie, rating }
+                  : { type: 'MARK_WATCHED', movie, rating },
+              ),
             () => showMessage(movie, `Saved ★${rating}`),
           ),
       }),
@@ -258,10 +265,17 @@ function rateCard(movie: Movie): void {
       h(
         'div',
         { className: 'body' },
-        h('div', { className: 'eyebrow', textContent: 'Finished?' }),
+        h('div', {
+          className: 'eyebrow',
+          textContent: justMarked ? 'Marked as watched ✓' : 'Finished?',
+        }),
         h('div', { className: 'title' }, 'Rate ', movieLabel(movie)),
         stars,
-        h('div', { className: 'actions' }, h('button', { textContent: 'Not now', onclick: hide })),
+        h(
+          'div',
+          { className: 'actions' },
+          h('button', { textContent: justMarked ? 'Skip' : 'Not now', onclick: hide }),
+        ),
       ),
     ),
   );

@@ -160,10 +160,13 @@ export async function markWatched(movie: Movie, rating?: number): Promise<void> 
     if (!(err instanceof ApiError && err.status === 400)) throw err;
   }
   await request(`/api/movies/watchlist/${movie.id}/watched`, { method: 'POST' });
-  if (rating !== undefined) {
-    await request(`/api/movies/watchlist/${movie.id}/rate`, {
-      method: 'PATCH',
-      body: JSON.stringify({ rating }),
-    });
-  }
+  if (rating !== undefined) await rateMovie(movie, rating);
+}
+
+/** Rating only- for a movie that was just marked as watched. */
+export async function rateMovie(movie: Movie, rating: number): Promise<void> {
+  await request(`/api/movies/watchlist/${movie.id}/rate`, {
+    method: 'PATCH',
+    body: JSON.stringify({ rating }),
+  });
 }
