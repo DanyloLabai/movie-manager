@@ -23,6 +23,22 @@ async function bootstrap() {
 
   app.use(helmet());
 
+  // Railway's edge proxy sits in front of the app, so without this req.ip is
+  // the proxy's address and ThrottlerGuard puts every user in one bucket.
+  // The value is how many proxies to trust from the right of X-Forwarded-For;
+  // anything further left is client-supplied and ignored, so it can't be
+  // spoofed to dodge rate limits. 1 = Railway only; 2 = Cloudflare + Railway.
+  const trustProxyHops = Number.parseInt(
+    process.env.TRUST_PROXY_HOPS ?? '',
+    10,
+  );
+  app.set(
+    'trust proxy',
+    Number.isInteger(trustProxyHops) && trustProxyHops >= 0
+      ? trustProxyHops
+      : 1,
+  );
+
   app.set('etag', false);
 
   app.use(cookieParser());
