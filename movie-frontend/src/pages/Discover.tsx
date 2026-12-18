@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import * as swipeApi from "../api/swipe.api";
 import type { SwipeActionType, SwipeCard } from "../api/swipe.api";
 import { useLang } from "../context/useLang";
+import { useAuth } from "../context/useAuth";
 import StarRating from "../components/StarRating";
 import LogoIcon from "../components/LogoIcon";
 import { logError } from "../utils/logError";
@@ -11,6 +12,63 @@ const DRAG_THRESHOLD_PX = 100;
 const EXIT_ANIMATION_MS = 260;
 
 type ExitState = { dir: "left" | "right" | "fade" } | null;
+
+// The backend builds each feed with random picks, so refetching on every
+// mount would show a different card after visiting a movie's details and
+// coming back. Keep the unfinished feed for the tab session instead.
+const FEED_CACHE_KEY = "discover_feed";
+const FEED_CACHE_TTL_MS = 60 * 60 * 1000;
+
+type CachedFeed = {
+  userId: number | null;
+  savedAt: number;
+  day: string;
+  feed: SwipeCard[];
+  dailyLimit: number;
+  remainingToday: number;
+};
+
+function localDay(ts: number): string {
+  return new Date(ts).toDateString();
+}
+
+function readCachedFeed(userId: number | null): CachedFeed | null {
+  try {
+    const raw = sessionStorage.getItem(FEED_CACHE_KEY);
+    if (!raw) return null;
+    const cached = JSON.parse(raw) as CachedFeed;
+    const now = Date.now();
+    if (
+      cached.userId !== userId ||
+      now - cached.savedAt > FEED_CACHE_TTL_MS ||
+      cached.day !== localDay(now) ||
+      !Array.isArray(cached.feed) ||
+      cached.feed.length === 0
+    ) {
+      sessionStorage.removeItem(FEED_CACHE_KEY);
+      return null;
+    }
+    return cached;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedFeed(entry: Omit<CachedFeed, "savedAt" | "day">) {
+  try {
+    if (entry.feed.length === 0) {
+      sessionStorage.removeItem(FEED_CACHE_KEY);
+      return;
+    }
+    const now = Date.now();
+    sessionStorage.setItem(
+      FEED_CACHE_KEY,
+      JSON.stringify({ ...entry, savedAt: now, day: localDay(now) }),
+    );
+  } catch {
+    // storage full or unavailable: feed just won't survive navigation
+  }
+}
 
 function formatCountdown(resetAt: string | null, now: number): string {
   if (!resetAt) return "";
@@ -25,10 +83,17 @@ function formatCountdown(resetAt: string | null, now: number): string {
 export default function Discover() {
   const { t } = useLang();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
 
-  const [feed, setFeed] = useState<SwipeCard[] | null>(null);
-  const [dailyLimit, setDailyLimit] = useState(0);
-  const [remainingToday, setRemainingToday] = useState(0);
+  const [initialCache] = useState(() => readCachedFeed(userId));
+  const [feed, setFeed] = useState<SwipeCard[] | null>(
+    initialCache?.feed ?? null,
+  );
+  const [dailyLimit, setDailyLimit] = useState(initialCache?.dailyLimit ?? 0);
+  const [remainingToday, setRemainingToday] = useState(
+    initialCache?.remainingToday ?? 0,
+  );
   const [resetAt, setResetAt] = useState<string | null>(null);
   const [isDone, setIsDone] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -63,8 +128,14 @@ export default function Discover() {
   );
 
   useEffect(() => {
+    if (initialCache) return;
     loadFeed();
-  }, [loadFeed]);
+  }, [loadFeed, initialCache]);
+
+  useEffect(() => {
+    if (feed === null) return;
+    writeCachedFeed({ userId, feed, dailyLimit, remainingToday });
+  }, [userId, feed, dailyLimit, remainingToday]);
 
   useEffect(() => {
     if (!isDone || !resetAt) return;
